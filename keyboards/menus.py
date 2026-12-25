@@ -101,46 +101,36 @@ def join_channel_keyboard(
 
 async def panel_select_inline() -> InlineKeyboardMarkup:
     """
-    Top-level app selection — 2x2 grid:
+    Top-level app selection:
 
-      [📘 Facebook]   [📸 Instagram]
-      [💬 WhatsApp]   [✈️ Telegram]
+      [📘 FB A1 A2 A3]
+      [💬 WhatsApp]
+      [Uploaded pool buttons]
 
-    Facebook opens a submenu (A1 / A2 / A3).
-    Instagram goes straight to its range/S3 flow.
+    The FB button opens the A1 / A2 / A3 submenu.
     """
     rows = [
-        [
-            InlineKeyboardButton(
-                "📘 Facebook",
-                callback_data="app_fb",
-                api_kwargs={"style": "primary"},
-            ),
-            InlineKeyboardButton(
-                "📸 Instagram",
-                callback_data="s3app:ig",
-                api_kwargs={"style": "danger"},
-            ),
-        ],
-        [
-            InlineKeyboardButton(
-                "💬 WhatsApp",
-                callback_data="select_panel_WA",
-                api_kwargs={"style": "success"},
-            ),
-            InlineKeyboardButton(
-                "✈️ Telegram",
-                callback_data="select_panel_TG",
-                api_kwargs={"style": "success"},
-            ),
-        ],
+        [InlineKeyboardButton(
+            "📘 FB A1 A2 A3",
+            callback_data="app_fb",
+            api_kwargs={"style": "primary"},
+        )],
+        [InlineKeyboardButton(
+            "💬 WhatsApp",
+            callback_data="select_panel_WA",
+            api_kwargs={"style": "success"},
+        )],
     ]
 
-    # Facebook pools directly on the Get Number menu (all green)
-    from panels.s3 import get_numbers_pool, get_button_label
-    pool = get_numbers_pool()
-    fb_keys = [k for k in pool if k.endswith("_fb") and pool[k]]
-    for pk in fb_keys[:20]:
+    # Uploaded pools directly on the Get Number menu (all green)
+    from panels.s3 import get_numbers_pool, get_button_label, parse_pool_key, SERVICE_LABELS
+    pool  = get_numbers_pool()
+    order = list(SERVICE_LABELS)
+    keys  = sorted(
+        (k for k in pool if pool[k] and k.rsplit("_", 1)[-1] in SERVICE_LABELS),
+        key=lambda k: order.index(parse_pool_key(k)[1]),
+    )
+    for pk in keys[:60]:
         rows.append([InlineKeyboardButton(
             f"{get_button_label(pk)} ({len(pool[pk])})",
             callback_data=f"s3pool:{pk}",
@@ -180,6 +170,23 @@ async def fb_panel_select_inline() -> InlineKeyboardMarkup:
             api_kwargs={"style": "primary"},
         )],
     ])
+
+
+def wa_panel_select_inline() -> InlineKeyboardMarkup:
+    """WhatsApp panel submenu: A1 / A2 / A3."""
+    rows = [
+        [InlineKeyboardButton(
+            f"{icon} WhatsApp {panel}",
+            callback_data=f"wa_panel:{panel}",
+            api_kwargs={"style": "success"},
+        )]
+        for icon, panel in (("🆕", "A1"), ("⚡", "A2"), ("🌐", "A3"))
+    ]
+    rows.append([InlineKeyboardButton(
+        "◀️ Back", callback_data="back_app",
+        api_kwargs={"style": "primary"},
+    )])
+    return InlineKeyboardMarkup(rows)
 
 
 # ══════════════════════════════════════════════════════════
@@ -273,10 +280,10 @@ def after_number_inline_a1(
     for i, num in enumerate(numbers):
         clean   = str(num).replace("+", "").strip()
         has_otp = otp_status.get(clean, False)
-        label   = f"📋 {clean} ✅" if has_otp else f"📋 {clean}"
+        label   = f"📋 +{clean} ✅" if has_otp else f"📋 +{clean}"
         buttons.append([InlineKeyboardButton(
             label,
-            copy_text=CopyTextButton(text=clean),
+            copy_text=CopyTextButton(text=f"+{clean}"),
             api_kwargs={"style": colors[i % len(colors)]},
         )])
 
@@ -285,7 +292,8 @@ def after_number_inline_a1(
         api_kwargs={"style": "success"},
     )])
     buttons.append([InlineKeyboardButton(
-        "🌍 Change Region", callback_data="select_panel_A1_fb",
+        "🌍 Change Region",
+        callback_data="wa_panel:A1" if "whatsapp" in service_name.lower() else "select_panel_A1_fb",
         api_kwargs={"style": "primary"},
     )])
     ch_link = OTP_CHANNEL_LINK or OTP_CHANNEL_JOIN_LINK or ""
@@ -311,8 +319,8 @@ def after_number_inline_a2(
     for i, num in enumerate(numbers):
         clean = str(num).replace("+", "").strip()
         buttons.append([InlineKeyboardButton(
-            f"📋 {clean}",
-            copy_text=CopyTextButton(text=clean),
+            f"📋 +{clean}",
+            copy_text=CopyTextButton(text=f"+{clean}"),
             api_kwargs={"style": colors[i % len(colors)]},
         )])
     buttons.append([InlineKeyboardButton(
@@ -346,8 +354,8 @@ def after_number_inline_s3(
         colors = ["success", "primary"]
         for i, num in enumerate(numbers):
             rows.append([InlineKeyboardButton(
-                f"📋 {num}",
-                copy_text=CopyTextButton(text=str(num)),
+                f"📋 +{str(num).lstrip('+')}",
+                copy_text=CopyTextButton(text=f"+{str(num).lstrip('+')}"),
                 api_kwargs={"style": colors[i % len(colors)]},
             )])
     rows.append([InlineKeyboardButton(

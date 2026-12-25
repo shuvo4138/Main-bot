@@ -283,7 +283,7 @@ def detect_app_from_message(message: str | None, default_app: str = "FACEBOOK") 
         return default_app
     msg_lower = message.lower()
     for app in ("instagram", "facebook", "tiktok", "snapchat", "twitter",
-                "google", "whatsapp", "telegram"):
+                "google", "whatsapp", "telegram", "apple"):
         if app in msg_lower:
             return app.upper()
     ig_patterns = ("insta", " ig ", "ig code", "ig-", "siy",

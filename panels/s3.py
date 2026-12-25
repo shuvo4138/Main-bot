@@ -64,7 +64,15 @@ def _sb_headers() -> dict:
 #                  POOL KEY HELPERS
 # ══════════════════════════════════════════════════════════
 
-SERVICE_LABELS = {"fb": "Facebook", "ig": "Instagram"}
+# order here = order of the pool buttons in the main menu
+SERVICE_LABELS = {
+    "fb": "Facebook", "ig": "IG", "wa": "WhatsApp",
+    "x": "X App", "apple": "Apple", "google": "Google",
+}
+SERVICE_APPS = {
+    "fb": "Facebook", "ig": "Instagram", "wa": "WhatsApp",
+    "x": "X App", "apple": "Apple", "google": "Google",
+}
 
 def parse_pool_key(pool_key: str) -> tuple[str, str, str | None]:
     """
@@ -81,12 +89,12 @@ def parse_pool_key(pool_key: str) -> tuple[str, str, str | None]:
     # Find service (last part that's fb or ig)
     service = "fb"
     for p in reversed(parts[1:]):
-        if p.lower() in ("fb", "ig"):
+        if p.lower() in SERVICE_LABELS:
             service = p.lower()
             break
 
     # Find variant (middle parts excluding code and service)
-    middle = [p for p in parts[1:] if p.lower() not in ("fb", "ig")]
+    middle = [p for p in parts[1:] if p.lower() not in SERVICE_LABELS]
     variant = "_".join(middle) if middle else None
 
     return code, service, variant
@@ -517,6 +525,15 @@ async def _s3_send_with_retry(
     return False
 
 
+def pool_app_for_number(number: str, default: str = "FACEBOOK") -> str:
+    """App of the pool a user took this number from, else default."""
+    for uid in s3_find_users_by_number(number):
+        session = s3_get_session(int(uid))
+        if session and session.get("pool_key"):
+            return SERVICE_APPS[parse_pool_key(session["pool_key"])[1]].upper()
+    return default
+
+
 # ══════════════════════════════════════════════════════════
 #              JOB — POLL CR API OTPs (S3)
 # ══════════════════════════════════════════════════════════
@@ -617,7 +634,7 @@ async def poll_otps_s3(context) -> None:
                 country      = extract_country_code_from_number(number)
                 flag         = COUNTRY_FLAGS_CODE.get(country, "🌍")
                 country_name = COUNTRY_NAMES_CODE.get(country, "Unknown")
-                detected_app = detect_app_from_message(message, default_app="FACEBOOK")
+                detected_app = detect_app_from_message(message, default_app=pool_app_for_number(number))
 
                 logger.info(f"S3 OTP: {hide_number(number)} | {otp_code} | {detected_app} | {dt}")
 

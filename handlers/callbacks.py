@@ -38,12 +38,14 @@ from keyboards.menus import (
     main_keyboard,
     panel_select_inline,
     fb_panel_select_inline,
+    wa_panel_select_inline,
     join_channel_keyboard,
     after_number_inline_s3,
     SERVICE_SELECT_TEXT,
     FB_PANEL_SELECT_TEXT,
 )
 from panels.s3 import (
+    SERVICE_APPS,
     get_numbers_pool,
     s3_get_session,
     s3_set_session,
@@ -446,112 +448,68 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         asyncio.create_task(do_get_number_a3(query.message, user_id, bot=context.bot))
         return
 
-    # ── WhatsApp ──
+    # ── WhatsApp: panel → country → range → number ──
     if data == "select_panel_WA":
-        user_data[user_id]["app"] = "WHATSAPP"
-        await safe_edit(query, "⏳ WhatsApp ranges লোড হচ্ছে...")
-        # A1 + A2 combined country list
-        a1_ranges, a2_all = await asyncio.gather(
-            (panels_a1_get() if ZENEX_API_KEY else asyncio.sleep(0, result=[])),
-            a2_get_active_ranges(force=False),
-            return_exceptions=True,
-        )
-        if isinstance(a1_ranges, Exception): a1_ranges = []
-        if isinstance(a2_all, Exception):    a2_all    = []
-        wa_a1 = [r for r in (a1_ranges or []) if "whatsapp" in r.get("service","").lower()]
-        wa_a2 = [r for r in (a2_all or []) if r.get("service","").upper() in ("WHATSAPP","WA")]
+        await safe_edit(query, "💬 *WhatsApp* — Panel select করুন:",
+                        parse_mode="Markdown", reply_markup=wa_panel_select_inline())
+        return
 
-        wa_countries: dict[str, dict] = {}
-        for r in wa_a1:
-            rng  = r.get("range","")
-            code = rng[:3] if rng[:3] in COUNTRY_NAMES_CODE else rng[:2]
-            name = COUNTRY_NAMES_CODE.get(code, code)
-            flag = COUNTRY_FLAGS_CODE.get(code, "🌍")
-            if name not in wa_countries:
-                wa_countries[name] = {"flag": flag, "sources": []}
-            wa_countries[name]["sources"].append({"panel":"A1","range":rng,"rid":rng})
-        for r in wa_a2:
-            rng  = r.get("range","")
-            rid  = r.get("rid", rng)
-            code = a2_extract_country_code(rng)
-            name = COUNTRY_NAMES_CODE.get(code, code)
-            flag = COUNTRY_FLAGS_CODE.get(code, "🌍")
-            if name not in wa_countries:
-                wa_countries[name] = {"flag": flag, "sources": []}
-            wa_countries[name]["sources"].append({"panel":"A2","range":rng,"rid":rid})
-
-        if not wa_countries:
-            await safe_edit(query,
-                "❌ WhatsApp এ এখন কোনো active range নেই।",
-                reply_markup=InlineKeyboardMarkup([[
-                    InlineKeyboardButton("◀️ Back", callback_data="back_app",
-                                          api_kwargs={"style": "primary"})
-                ]]),
-            )
+    if data.startswith("wa_panel:"):
+        panel = data.split(":", 1)[1]
+        await safe_edit(query, f"⏳ {panel} WhatsApp ranges লোড হচ্ছে...")
+        countries = await _wa_countries(panel)
+        back = InlineKeyboardButton("◀️ Back", callback_data="select_panel_WA",
+                                    api_kwargs={"style": "primary"})
+        if not countries:
+            await safe_edit(query, f"❌ {panel} WhatsApp এ এখন কোনো active range নেই।",
+                            reply_markup=InlineKeyboardMarkup([[back]]))
             return
-
-        user_data[user_id]["wa_countries"] = wa_countries
-        buttons = []
-        for name, info in list(wa_countries.items())[:25]:
-            buttons.append([InlineKeyboardButton(
-                f"{info['flag']} {name}",
-                callback_data=f"wa_country:{name}",
+        user_data[user_id][f"wa_{panel}"] = countries
+        buttons = [
+            InlineKeyboardButton(
+                f"{info['flag']} {name} ({len(info['ranges'])})",
+                callback_data=f"wa_country:{panel}:{name}",
                 api_kwargs={"style": "primary"},
-            )])
-        buttons.append([InlineKeyboardButton("◀️ Back", callback_data="back_app",
-                                              api_kwargs={"style": "primary"})])
-        await safe_edit(query, "💬 *WhatsApp*\n\n🌍 Country select করুন:",
-                        parse_mode="Markdown",
-                        reply_markup=InlineKeyboardMarkup(buttons))
+            )
+            for name, info in list(countries.items())[:20]
+        ]
+        rows = [buttons[i:i + 2] for i in range(0, len(buttons), 2)] + [[back]]
+        await safe_edit(query, f"💬 *{panel} WhatsApp*\n\n🌍 Country select করুন:",
+                        parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(rows))
         return
 
-    # ── WhatsApp country → range ──
     if data.startswith("wa_country:"):
-        country_name = data.split("wa_country:", 1)[1]
-        wa_countries = user_data[user_id].get("wa_countries", {})
-        info         = wa_countries.get(country_name, {})
-        sources      = info.get("sources", [])
-        flag         = info.get("flag", "🌍")
-        buttons = []
-        seen: set[str] = set()
-        for src in sources:
-            panel_src = src["panel"]
-            rng       = src.get("range","")
-            rid       = src.get("rid", rng)
-            if not rng or rng in seen: continue
-            seen.add(rng)
-            tag = "🆕" if panel_src == "A1" else "⚡"
-            cb  = f"wa_range_a1:{rng}" if panel_src == "A1" else f"wa_range_a2:{rid}"
-            buttons.append([InlineKeyboardButton(
-                f"{tag} {rng} [{panel_src}]",
-                callback_data=cb,
-                api_kwargs={"style": "primary"},
-            )])
-        buttons.append([InlineKeyboardButton("◀️ Back", callback_data="select_panel_WA",
-                                              api_kwargs={"style": "primary"})])
+        _, panel, name = data.split(":", 2)
+        info = user_data[user_id].get(f"wa_{panel}", {}).get(name)
+        if not info:
+            await safe_edit(query, "❌ Range পাওয়া যায়নি।")
+            return
+        rows = [[InlineKeyboardButton(f"📡 {rng}", callback_data=f"wa_range:{panel}:{rng}",
+                                      api_kwargs={"style": "primary"})]
+                for rng in info["ranges"][:15]]
+        rows.append([InlineKeyboardButton("◀️ Back", callback_data=f"wa_panel:{panel}",
+                                          api_kwargs={"style": "primary"})])
         await safe_edit(query,
-            f"💬 *WhatsApp — {flag} {country_name}*\n\n📡 Range select করুন:",
-            parse_mode="Markdown",
-            reply_markup=InlineKeyboardMarkup(buttons),
-        )
+            f"💬 *{panel} WhatsApp — {info['flag']} {name}*\n\n📡 Range select করুন:",
+            parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(rows))
         return
 
-    if data.startswith("wa_range_a1:"):
-        rng = data.split("wa_range_a1:", 1)[1]
-        user_data[user_id].update({
-            "range": rng, "panel": "A1", "app": "WHATSAPP",
-            "a1_service": "WhatsApp", "a1_zenex_service": "Whatsapp",
-        })
-        from panels.a1 import do_get_number_a1
-        asyncio.create_task(do_get_number_a1(query.message, user_id, bot=context.bot))
-        return
-
-    if data.startswith("wa_range_a2:"):
-        rid = data.split("wa_range_a2:", 1)[1]
-        user_data[user_id].update({"range": rid, "panel": "A2", "app": "WHATSAPP"})
+    if data.startswith("wa_range:"):
+        _, panel, rng = data.split(":", 2)
+        user_data[user_id].update({"range": rng, "panel": panel, "app": "WHATSAPP"})
         user_msg[chat_id] = query.message.message_id
-        from panels.a2 import do_get_number_a2
-        asyncio.create_task(do_get_number_a2(query.message, user_id, bot=context.bot))
+        if panel == "A1":
+            user_data[user_id].update({"a1_service": "WhatsApp", "a1_zenex_service": "Whatsapp"})
+            from panels.a1 import do_get_number_a1 as get_number
+        elif panel == "A2":
+            from panels.a2 import do_get_number_a2 as get_number
+        else:
+            for name, info in user_data[user_id].get("wa_A3", {}).items():
+                if rng in info["ranges"]:
+                    user_data[user_id].update({"a3_country": name, "a3_flag": info["flag"]})
+                    break
+            from panels.a3 import do_get_number_a3 as get_number
+        asyncio.create_task(get_number(query.message, user_id, bot=context.bot))
         return
 
     # ── Telegram ──
@@ -662,7 +620,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         code, service, _ = parse_pool_key(pool_key)
         flag  = COUNTRY_FLAGS_CODE.get(code, "🌍")
         cname = COUNTRY_NAMES_CODE.get(code, "Unknown")
-        svc   = "FACEBOOK" if service == "fb" else "INSTAGRAM"
+        svc   = SERVICE_APPS[service].upper()
 
         card = (
             f"✅ <b>Numbers Assigned!</b>\n\n"
@@ -697,7 +655,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         code, service, _ = parse_pool_key(pool_key)
         flag  = COUNTRY_FLAGS_CODE.get(code, "🌍")
         cname = COUNTRY_NAMES_CODE.get(code, "Unknown")
-        svc   = "FACEBOOK" if service == "fb" else "INSTAGRAM"
+        svc   = SERVICE_APPS[service].upper()
         card  = (
             f"✅ <b>Numbers Changed!</b>\n\n"
             f"<b>Service:</b> {svc} [S3]\n"
@@ -731,6 +689,10 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         svc_map = {
             "fb":   [("fb",  "📘 Facebook")],
             "ig":   [("ig",  "📸 Instagram")],
+            "wa":   [("wa",  "💬 WhatsApp")],
+            "x":    [("x",   "✖️ X App")],
+            "apple":  [("apple",  "🍎 Apple")],
+            "google": [("google", "🔍 Google")],
             "both": [("fb",  "📘 Facebook"), ("ig", "📸 Instagram")],
         }
         services    = svc_map.get(service_key, [("fb", "📘 Facebook")])
@@ -749,7 +711,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 code  = base_pool_key.split("_")[0]
                 cname = COUNTRY_NAMES_CODE.get(code, code)
                 flag  = COUNTRY_FLAGS_CODE.get(code, "🌍")
-                svc   = "Facebook" if suffix == "fb" else "Instagram"
+                svc   = SERVICE_APPS[suffix]
                 bc_parts.append((flag, cname, svc, added))
 
         context.user_data.pop("pending_numbers", None)
@@ -782,7 +744,37 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         return
 
 
-# ── Helper: lazy import to avoid circular ──
-async def panels_a1_get():
-    from panels.a1 import zenex_get_active_ranges
-    return await zenex_get_active_ranges(service="Whatsapp")
+# ── Helper: WhatsApp ranges of one panel, grouped by country ──
+async def _wa_countries(panel: str) -> dict:
+    try:
+        if panel == "A1":
+            from panels.a1 import zenex_get_active_ranges
+            ranges = await zenex_get_active_ranges(service="Whatsapp") if ZENEX_API_KEY else []
+        elif panel == "A2":
+            ranges = await a2_get_active_ranges(force=False)
+        else:
+            from config import YESMS_API_KEY
+            from panels.a3 import a3_get_active_ranges
+            ranges = await a3_get_active_ranges() if YESMS_API_KEY else []
+    except Exception as e:
+        logger.error(f"WhatsApp {panel} ranges error: {e}")
+        return {}
+
+    countries: dict = {}
+    for r in ranges or []:
+        svc = r.get("service", "").lower()
+        if "whatsapp" not in svc and svc != "wa":
+            continue
+        if panel == "A3":
+            rng, name, flag = r.get("range_id", ""), r.get("country", "Unknown"), r.get("flag", "🌍")
+        else:
+            rng = r.get("rid") or r.get("range", "")
+            code = a2_extract_country_code(rng)
+            name = COUNTRY_NAMES_CODE.get(code, code)
+            flag = COUNTRY_FLAGS_CODE.get(code, "🌍")
+        if not rng:
+            continue
+        info = countries.setdefault(name, {"flag": flag, "ranges": []})
+        if rng not in info["ranges"]:
+            info["ranges"].append(rng)
+    return countries

@@ -172,6 +172,7 @@ async def poll_shark_otps(context) -> None:
     """
     global _shark_otp_seen
 
+    from panels.s3 import pool_app_for_number
     from telegram import InlineKeyboardMarkup, InlineKeyboardButton, CopyTextButton
     from services.otp import send_otp_to_channel
 
@@ -224,7 +225,7 @@ async def poll_shark_otps(context) -> None:
             country      = extract_country_code_from_number(number)
             flag         = COUNTRY_FLAGS_CODE.get(country, "🌍")
             country_name = COUNTRY_NAMES_CODE.get(country, "Unknown")
-            detected_app = detect_app_from_message(message, default_app="FACEBOOK")
+            detected_app = detect_app_from_message(message, default_app=pool_app_for_number(number))
             app_cap      = detected_app.capitalize()
 
             logger.info(f"S4 OTP: {hide_number(number)} | {otp_code} | {app_cap}")

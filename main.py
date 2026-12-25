@@ -166,10 +166,14 @@ async def _txt_file_handler(update, context):
         f"কোন service এর জন্য add করবো?",
         parse_mode="Markdown",
         reply_markup=InlineKeyboardMarkup([
-            [InlineKeyboardButton("📘 Facebook",           callback_data="pool_service_fb",
-                                   api_kwargs={"style": "primary"})],
-            [InlineKeyboardButton("📸 Instagram",          callback_data="pool_service_ig",
-                                   api_kwargs={"style": "primary"})],
+            *[
+                [InlineKeyboardButton(text, callback_data=f"pool_service_{key}",
+                                      api_kwargs={"style": "primary"})]
+                for key, text in (
+                    ("fb", "📘 Facebook"), ("ig", "📸 Instagram"), ("wa", "💬 WhatsApp"),
+                    ("x", "✖️ X App"), ("apple", "🍎 Apple"), ("google", "🔍 Google"),
+                )
+            ],
             [InlineKeyboardButton("📘📸 Facebook + Instagram", callback_data="pool_service_both",
                                    api_kwargs={"style": "success"})],
         ]),

@@ -127,6 +127,7 @@ async def poll_ivas_otps(context) -> None:
     """Scheduler job. Called from services/jobs.py together with S3/S4."""
     global _primed
 
+    from panels.s3 import pool_app_for_number
     from telegram import InlineKeyboardMarkup, InlineKeyboardButton, CopyTextButton
     from services.otp import send_otp_to_channel
 
@@ -167,7 +168,7 @@ async def poll_ivas_otps(context) -> None:
             country_name = COUNTRY_NAMES_CODE.get(code, "Unknown")
             source       = str(m.get("source", "") or "").strip()
             app_cap      = detect_app_from_message(
-                message, default_app=(source.upper() or "FACEBOOK")
+                message, default_app=pool_app_for_number(number, source.upper() or "FACEBOOK")
             ).capitalize()
 
             logger.info(f"S5 OTP: {hide_number(number)} | {otp_code} | {app_cap}")

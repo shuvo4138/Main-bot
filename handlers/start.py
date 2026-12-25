@@ -35,6 +35,7 @@ from panels.s3 import (
     s3_get_user_count,
     get_numbers_pool,
     parse_pool_key,
+    SERVICE_APPS,
     otp_cache,
 )
 
@@ -205,7 +206,7 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 code, service, _ = parse_pool_key(pool_key)
                 flag  = COUNTRY_FLAGS_CODE.get(code, "🌍")
                 cname = COUNTRY_NAMES_CODE.get(code, "Unknown")
-                svc   = "FACEBOOK" if service == "fb" else "INSTAGRAM"
+                svc   = SERVICE_APPS[service].upper()
                 card  = (
                     f"Numbers Assigned!\n\nService: {svc}\nCountry: {flag} {cname}\n"
                     f"Reserved: 30 min\n\nOTPs forwarded automatically."

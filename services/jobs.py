@@ -18,21 +18,35 @@ from utils.state import s3_user_sessions
 
 logger = get_logger(__name__)
 
-# ── Facebook-only filter ─────────────────────────────────
-_OTHER_BRANDS = (
-    "paypal", "tiktok", "whatsapp", "telegram", "instagram", "snapchat",
-    "google", "twitter", "amazon", "microsoft", "binance", "uber",
+# ── Range post filter: Facebook, Instagram, WhatsApp ─────
+POST_ICONS = {"Facebook": "📘", "Instagram": "📸", "WhatsApp": "💬"}
+
+_SMS_APPS = (
+    ("WhatsApp",  re.compile(r"whats\s?app", re.I)),
+    ("Instagram", re.compile(r"instagram", re.I)),
+    ("Facebook",  re.compile(r"facebook|\bfb\b|\bfb[-:\s]?\d", re.I)),
 )
+_OTHER_APP_RE = re.compile(
+    r"\bimo\b|tiktok|telegram|twitter|\bx\.com\b|snapchat|google|gmail|paypal|amazon|"
+    r"microsoft|binance|uber|viber|wechat|signal|discord|linkedin|netflix|botim|likee|"
+    r"bigo|truecaller|shopee|apple",
+    re.I,
+)
+_SERVICE_NAMES = {
+    "facebook": "Facebook", "fb": "Facebook", "meta": "Facebook",
+    "instagram": "Instagram", "ig": "Instagram",
+    "whatsapp": "WhatsApp", "wa": "WhatsApp",
+}
 
-def is_facebook(service: str = "", message: str = "") -> bool:
-    """True only for Facebook. If service is known, it must say facebook/fb/meta.
-    If service is unknown, reject when the SMS text mentions another brand."""
-    svc = (service or "").strip().lower()
-    if svc:
-        return "facebook" in svc or svc in ("fb", "meta")
-    msg = (message or "").lower()
-    return not any(b in msg for b in _OTHER_BRANDS)
 
+def post_app(service: str = "", message: str = "") -> str | None:
+    """App to show in a range post, or None to skip. The SMS text wins."""
+    for app, pattern in _SMS_APPS:
+        if pattern.search(message or ""):
+            return app
+    if _OTHER_APP_RE.search(message or ""):
+        return None
+    return _SERVICE_NAMES.get((service or "").strip().lower())
 
 
 # ══════════════════════════════════════════════════════════
@@ -68,11 +82,11 @@ async def job_a1_range_post(context) -> None:
         ranges   = await zenex_get_active_ranges()
         bot      = context.bot
         now_bd   = datetime.now(timezone(timedelta(hours=6)))
-        posted   = 0
+        posted   = {app: 0 for app in POST_ICONS}
         seen_ids: set[str] = set()
 
         for r in ranges:
-            if posted >= 2:
+            if min(posted.values()) >= 1:
                 break
             rng = r.get("range", "").upper().strip()
             if not rng:
@@ -102,7 +116,8 @@ async def job_a1_range_post(context) -> None:
 
             if not otp or otp == "0":
                 continue
-            if not is_facebook(r.get("service", ""), raw_sms):
+            app = post_app(r.get("service", ""), raw_sms)
+            if not app or posted[app] >= 1 or f"{rng}_{otp}" in seen_ids:
                 continue
 
             clean_sms = raw_sms.replace("<#>", "").strip() if raw_sms else ""
@@ -111,7 +126,7 @@ async def job_a1_range_post(context) -> None:
                 f"{flag} {escape_mdv2(name)}\n\n"
                 f"📞 `{escape_mdv2(rng)}`\n"
                 f"🔐 `{escape_mdv2(otp)}`\n"
-                f"📘 Service: Facebook \\| A1\n"
+                f"{POST_ICONS[app]} Service: {app} \\| A1\n"
                 f"{escape_mdv2('────────────')}\n"
                 f"📩"
             )
@@ -154,8 +169,8 @@ async def job_a1_range_post(context) -> None:
                     parse_mode="MarkdownV2",
                     reply_markup=keyboard,
                 )
-                seen_ids.add(unique_id)
-                posted += 1
+                seen_ids.add(f"{rng}_{otp}")
+                posted[app] += 1
                 await asyncio.sleep(1)
             except Exception as e:
                 logger.error(f"A1 range post error for {rng}: {e}")
@@ -199,11 +214,11 @@ async def job_a3_range_post(context) -> None:
         bot    = context.bot
         now_bd = datetime.now(timezone(timedelta(hours=6)))
 
-        posted     = 0
+        posted     = {app: 0 for app in POST_ICONS}
         seen_ids: set[str] = set()
 
         for r in ranges:
-            if posted >= 2:
+            if min(posted.values()) >= 1:
                 break
 
             rid     = r.get("range_id", "")
@@ -215,11 +230,12 @@ async def job_a3_range_post(context) -> None:
 
             if not rid or not otp:
                 continue
-            if not is_facebook(service, message):
+            app = post_app(service, message)
+            if not app or posted[app] >= 1:
                 continue
 
             slot      = now_bd.strftime('%Y-%m-%d %H:') + str(now_bd.minute // 5 * 5).zfill(2)
-            unique_id = f"a3_{rid}_{slot}"
+            unique_id = f"a3_{app}_{rid}_{slot}"
             if unique_id in seen_ids:
                 continue
 
@@ -229,7 +245,7 @@ async def job_a3_range_post(context) -> None:
                 f"{flag} {escape_mdv2(country)}\n\n"
                 f"📞 `{escape_mdv2(rid)}`\n"
                 f"🔐 `{escape_mdv2(otp)}`\n"
-                f"📘 Service: {escape_mdv2(service)} \\| A3\n"
+                f"{POST_ICONS[app]} Service: {app} \\| A3\n"
                 f"{escape_mdv2('────────────')}\n"
                 f"📩"
             )
@@ -269,7 +285,7 @@ async def job_a3_range_post(context) -> None:
                     reply_markup=InlineKeyboardMarkup(kb_rows),
                 )
                 seen_ids.add(unique_id)
-                posted += 1
+                posted[app] += 1
                 await asyncio.sleep(1)
             except Exception as e:
                 logger.error(f"A3 range post error for {rid}: {e}")

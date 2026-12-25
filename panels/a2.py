@@ -344,12 +344,12 @@ async def do_get_number_a2(message, user_id: int, bot=None) -> None:
     kb_rows = []
     for i, num in enumerate(nums_got):
         kb_rows.append([InlineKeyboardButton(
-            f"📋 {num}",
-            copy_text=CopyTextButton(text=num),
+            f"📋 +{num}",
+            copy_text=CopyTextButton(text=f"+{num}"),
             api_kwargs={"style": colors[i % len(colors)]},
         )])
     kb_rows.append([InlineKeyboardButton("🔄 Change Numbers", callback_data="a2_change_numbers", api_kwargs={"style": "success"})])
-    kb_rows.append([InlineKeyboardButton("🌍 Change Region",  callback_data="back_app",           api_kwargs={"style": "primary"})])
+    kb_rows.append([InlineKeyboardButton("🌍 Change Region",  callback_data="wa_panel:A2" if app_name == "WHATSAPP" else "back_app", api_kwargs={"style": "primary"})])
     otp_link = OTP_CHANNEL_LINK or OTP_CHANNEL_JOIN_LINK or ""
     if otp_link:
         kb_rows.append([InlineKeyboardButton("📢 OTP Channel", url=otp_link, api_kwargs={"style": "primary"})])
@@ -480,26 +480,6 @@ async def auto_otp_a2(
 #              JOB — RANGE POST TO CHANNEL
 # ══════════════════════════════════════════════════════════
 
-_FB_SMS_RE = re.compile(r"facebook|\bfb\b|\bfb[-:\s]?\d", re.I)
-_OTHER_APP_RE = re.compile(
-    r"\bimo\b|tiktok|whatsapp|telegram|instagram|twitter|\bx\.com\b|snapchat|"
-    r"google|gmail|paypal|amazon|microsoft|binance|uber|viber|wechat|signal|"
-    r"discord|linkedin|netflix|botim|likee|bigo|truecaller|shopee|apple",
-    re.I,
-)
-
-
-def _is_facebook_sms(message: str, service: str = "") -> bool:
-    """True only for Facebook OTPs (range post is Facebook-only for A2)."""
-    text = message or ""
-    if _FB_SMS_RE.search(text):
-        return True                      # the SMS itself says Facebook / FB
-    if _OTHER_APP_RE.search(text):
-        return False                     # the SMS names another app (IMO, TikTok...)
-    svc = (service or "").strip().lower()
-    return "facebook" in svc or svc == "fb"   # no brand in text -> panel's service name
-
-
 async def job_a2_range_post(context) -> None:
     """
     APScheduler job — posts live A2 ranges to the range channel every 5 min.
@@ -507,34 +487,32 @@ async def job_a2_range_post(context) -> None:
     """
     if not A2_API_KEY or not RANGE_CHANNEL_ID:
         return
+    from services.jobs import post_app, POST_ICONS
     try:
         ranges        = await a2_get_active_ranges()
         bot           = context.bot
         now_bd        = datetime.now(timezone(timedelta(hours=6)))
         console_hits  = await a2_get_console_hits()
-        range_sms_map: dict[str, str] = {}
+        range_sms_map: dict[tuple, str] = {}
         for hit in (console_hits or []):
             h_range = hit.get("range", "").upper().strip()
             h_msg   = hit.get("message", "")
             h_svc   = (hit.get("service") or hit.get("app")
                        or hit.get("platform") or hit.get("sid") or "")
-            # Only Facebook SMS count. TikTok, IMO, WhatsApp etc. are skipped,
-            # so a range with only other-app OTPs is not posted at all.
-            if (h_range and h_range not in range_sms_map
-                    and _is_facebook_sms(h_msg, str(h_svc))):
-                range_sms_map[h_range] = h_msg
+            app = post_app(str(h_svc), h_msg)
+            if h_range and app:
+                range_sms_map.setdefault((app, h_range), h_msg)
 
-        post_count    = 0
+        posted        = {app: 0 for app in POST_ICONS}
         posted_ids:   set[str] = set()
 
-        for r in ranges:
-            if post_count >= 5:
-                break
+        for app, r in [(a, r) for a in POST_ICONS for r in ranges]:
+            if posted[app] >= 2:
+                continue
             rng = r.get("range", "").upper().strip()
             if not rng:
                 continue
-            slot      = now_bd.strftime('%Y-%m-%d %H:') + str(now_bd.minute // 5 * 5).zfill(2)
-            unique_id = f"a2_{rng}_{slot}"
+            unique_id = f"a2_{app}_{rng}"
             if unique_id in posted_ids:
                 continue
 
@@ -543,7 +521,7 @@ async def job_a2_range_post(context) -> None:
             range_flag   = COUNTRY_FLAGS_CODE.get(code, "🌍")
             country_name = COUNTRY_NAMES_CODE.get(code, code)
 
-            raw_sms = range_sms_map.get(rng, range_sms_map.get(clean_base, ""))
+            raw_sms = range_sms_map.get((app, rng)) or range_sms_map.get((app, clean_base), "")
             if not raw_sms:
                 continue
             otp = extract_otp(raw_sms) or ""
@@ -561,7 +539,7 @@ async def job_a2_range_post(context) -> None:
                 f"{range_flag} {escape_mdv2(country_name)}\n\n"
                 f"📞 `{escape_mdv2(rng)}`\n"
                 f"🔐 `{escape_mdv2(otp)}`\n"
-                f"📘 Service: Facebook \\| A2\n"
+                f"{POST_ICONS[app]} Service: {app} \\| A2\n"
                 f"{escape_mdv2('────────────')}\n"
                 f"📩"
             )
@@ -606,7 +584,7 @@ async def job_a2_range_post(context) -> None:
                     reply_markup=keyboard,
                 )
                 posted_ids.add(unique_id)
-                post_count += 1
+                posted[app] += 1
                 await asyncio.sleep(1)
             except Exception as e:
                 logger.error(f"A2 range post error for {rng}: {e}")

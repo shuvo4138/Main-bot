@@ -91,9 +91,9 @@ async def a3_get_active_ranges(force: bool = False) -> list[dict]:
             message  = str(row[2]).strip()
             service  = str(row[3]).strip()
 
-            if not range_id or range_id in seen:
+            if not range_id or (range_id, service.lower()) in seen:
                 continue
-            seen.add(range_id)
+            seen.add((range_id, service.lower()))
 
             # Extract flag + clean country name
             flag = "🌍"
@@ -272,8 +272,8 @@ async def do_get_number_a3(message, user_id: int, bot=None) -> None:
     kb_rows = []
     for i, num in enumerate(nums):
         kb_rows.append([InlineKeyboardButton(
-            f"📋 {num}",
-            copy_text=CopyTextButton(text=num),
+            f"📋 +{num}",
+            copy_text=CopyTextButton(text=f"+{num}"),
             api_kwargs={"style": colors[i % 2]},
         )])
     kb_rows.append([InlineKeyboardButton(
@@ -281,7 +281,8 @@ async def do_get_number_a3(message, user_id: int, bot=None) -> None:
         api_kwargs={"style": "success"},
     )])
     kb_rows.append([InlineKeyboardButton(
-        "🌍 Change Region", callback_data="select_panel_A3_fb",
+        "🌍 Change Region",
+        callback_data="wa_panel:A3" if app_name == "WHATSAPP" else "select_panel_A3_fb",
         api_kwargs={"style": "primary"},
     )])
     ch_link = OTP_CHANNEL_LINK or OTP_CHANNEL_JOIN_LINK or ""
