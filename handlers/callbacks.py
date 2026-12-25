@@ -629,7 +629,8 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             f"⏳ <b>Reserved:</b> 20 min\n\n"
             f"📩 OTPs forwarded automatically."
         )
-        asyncio.create_task(mark_number_assigned(assigned[0], user_id, pool_key))
+        for num in assigned:
+            asyncio.create_task(mark_number_assigned(num, user_id, pool_key))
         await safe_edit(query, card, parse_mode="HTML",
                         reply_markup=after_number_inline_s3(pool_key, assigned))
         return
@@ -651,6 +652,8 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
         current = new_nums
         s3_set_session(user_id, current, pool_key)
+        for num in current:
+            asyncio.create_task(mark_number_assigned(num, user_id, pool_key))
         user_data[user_id]["numbers"] = current
         code, service, _ = parse_pool_key(pool_key)
         flag  = COUNTRY_FLAGS_CODE.get(code, "🌍")

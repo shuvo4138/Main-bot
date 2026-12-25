@@ -202,23 +202,36 @@ async def tg_load_all(bot=None) -> None:
     except Exception as e:
         logger.error(f"tg_load_all (numbers) error: {e}")
 
-    # ── Users ──
+    # ── Users (page by page: Supabase returns at most 1000 rows per request) ──
     try:
+        offset = 0
         async with httpx.AsyncClient(timeout=30) as client:
-            res = await client.get(
-                f"{SUPABASE_URL}/rest/v1/users",
-                params={"select": "user_id,name,joined", "limit": "5000"},
-                headers=_sb_headers(),
-            )
-        rows = res.json()
-        if isinstance(rows, list):
-            for row in rows:
-                uid    = str(row.get("user_id", ""))
-                name   = row.get("name", uid)
-                joined = row.get("joined", "")
-                if uid and uid not in s3_users_db:
-                    s3_users_db[uid] = {"username": name, "joined": joined}
-            logger.info(f"✅ S3 loaded {len(s3_users_db)} users from Supabase")
+            while True:
+                res = await client.get(
+                    f"{SUPABASE_URL}/rest/v1/users",
+                    params={
+                        "select": "user_id,name,joined",
+                        "order":  "user_id.asc",
+                        "limit":  "1000",
+                        "offset": str(offset),
+                    },
+                    headers=_sb_headers(),
+                )
+                rows = res.json()
+                if not isinstance(rows, list):
+                    logger.error(f"tg_load_all (users) bad response: {res.status_code}")
+                    break
+                if not rows:
+                    break
+                for row in rows:
+                    uid    = str(row.get("user_id", ""))
+                    name   = row.get("name", uid)
+                    joined = row.get("joined", "")
+                    if uid and uid not in s3_users_db:
+                        s3_users_db[uid] = {"username": name, "joined": joined}
+                # advance by what actually came back, in case the cap is below 1000
+                offset += len(rows)
+        logger.info(f"✅ S3 loaded {len(s3_users_db)} users from Supabase")
     except Exception as e:
         logger.error(f"tg_load_all (users) error: {e}")
 
