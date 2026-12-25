@@ -11,6 +11,7 @@ Broadcast helper used by message_handler when waiting_for == "broadcast".
 
 import asyncio
 from datetime import datetime
+from html import escape
 
 from telegram import Update, InlineKeyboardMarkup, InlineKeyboardButton
 from telegram.error import BadRequest, Forbidden, RetryAfter
@@ -24,6 +25,9 @@ from handlers.helpers import safe_edit, init_user
 from panels.s3 import (
     get_numbers_pool,
     s3_get_user_count,
+    s3_users_db,
+    SERVICE_LABELS,
+    parse_pool_key,
     otp_cache,
     tg_load_all,
 )
@@ -32,6 +36,42 @@ logger = get_logger(__name__)
 
 _back_btn = [[InlineKeyboardButton("◀️ Back", callback_data="admin_main",
                                     api_kwargs={"style": "primary"})]]
+
+
+def _pool_counts() -> str:
+    """One line per service: how many numbers are in its pools."""
+    totals = {key: 0 for key in SERVICE_LABELS}
+    for pk, nums in get_numbers_pool().items():
+        totals[parse_pool_key(pk)[1]] += len(nums)
+    return "".join(f"📱 {SERVICE_LABELS[k]} pool: `{v}`\n" for k, v in totals.items())
+
+
+async def _api_status() -> str:
+    """Ask each panel for its ranges right now (cache skipped)."""
+    from config import YESMS_API_KEY
+    from panels import a1, a2, a3
+
+    async def check(name, key, cache, fetch):
+        if not key:
+            return f"{name}: ❌ API key নেই"
+        cache["time"] = 0
+        before = cache["data"]
+        try:
+            ranges = await fetch()
+        except Exception as e:
+            logger.error(f"API status {name}: {e}")
+            ranges = []
+        # on failure the panels hand back the old cached list
+        if not ranges or ranges is before:
+            return f"{name}: ⚠️ response পাওয়া যায়নি"
+        return f"{name}: ✅ চলছে ({len(ranges)} ranges)"
+
+    lines = await asyncio.gather(
+        check("A1", ZENEX_API_KEY, a1._zenex_ranges_cache, a1.zenex_get_active_ranges),
+        check("A2", A2_API_KEY, a2._ranges_cache, a2.a2_get_active_ranges),
+        check("A3", YESMS_API_KEY, a3._ranges_cache, a3.a3_get_active_ranges),
+    )
+    return "\n".join(lines)
 
 
 # ══════════════════════════════════════════════════════════
@@ -60,16 +100,13 @@ async def stats_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     if user_id != ADMIN_ID:
         return
     pool     = get_numbers_pool()
-    fb_count = sum(len(v) for k, v in pool.items() if k.endswith("_fb"))
-    ig_count = sum(len(v) for k, v in pool.items() if k.endswith("_ig"))
     s3_otp   = sum(1 for k in otp_cache if k.startswith("s3:"))
     total    = s3_get_user_count()
     now      = datetime.now().strftime("%Y-%m-%d %H:%M")
     msg = (
         f"📊 *Stats*\n\n"
         f"👥 Users: `{total}`\n"
-        f"📘 FB pool: `{fb_count}`\n"
-        f"📸 IG pool: `{ig_count}`\n"
+        f"{_pool_counts()}"
         f"🔴 S3 OTPs: `{s3_otp}`\n"
         f"🆕 A1: {'✅' if ZENEX_API_KEY else '❌'}\n"
         f"⚡ A2: {'✅' if A2_API_KEY else '❌'}\n"
@@ -182,21 +219,42 @@ async def handle_admin_callback(query, user_id: int, action: str, context) -> No
     # ── Stats ──
     if action == "stats":
         pool     = get_numbers_pool()
-        fb_count = sum(len(v) for k, v in pool.items() if k.endswith("_fb"))
-        ig_count = sum(len(v) for k, v in pool.items() if k.endswith("_ig"))
         s3_otp   = sum(1 for k in otp_cache if k.startswith("s3:"))
         total    = s3_get_user_count()
         now      = datetime.now().strftime("%Y-%m-%d %H:%M")
         await safe_edit(query,
             f"📊 *Bot Statistics*\n\n"
             f"👥 Total Users: `{total}`\n"
-            f"📘 FB Pool: `{fb_count}`\n"
-            f"📸 IG Pool: `{ig_count}`\n"
+            f"{_pool_counts()}"
             f"🔴 S3 OTPs (session): `{s3_otp}`\n"
             f"🆕 A1 (ZENEX): {'✅' if ZENEX_API_KEY else '❌'}\n"
             f"⚡ A2 (VOLTX): {'✅' if A2_API_KEY else '❌'}\n\n"
             f"🕐 {now}",
             parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup(_back_btn),
+        )
+        return
+
+    # ── Users ──
+    if action == "allusers":
+        latest = list(s3_users_db.items())[-20:]
+        lines = "\n".join(
+            f"<code>{uid}</code> {escape(str(info.get('username') or ''))[:30]}"
+            for uid, info in latest
+        )
+        await safe_edit(query,
+            f"👥 <b>Total Users:</b> {s3_get_user_count()}\n\n{lines}",
+            parse_mode="HTML",
+            reply_markup=InlineKeyboardMarkup(_back_btn),
+        )
+        return
+
+    # ── API status ──
+    if action == "apistatus":
+        await safe_edit(query, "⏳ Checking...")
+        status = await _api_status()
+        await safe_edit(query,
+            f"📡 API Status\n\n{status}\n\n🕐 {datetime.now().strftime('%H:%M')}",
             reply_markup=InlineKeyboardMarkup(_back_btn),
         )
         return
@@ -333,6 +391,7 @@ async def handle_admin_callback(query, user_id: int, action: str, context) -> No
             f"📊 *S3 Statistics*\n\n"
             f"👥 S3 Users: `{s3_get_user_count()}`\n"
             f"📱 Total Numbers: `{total_nums}`\n\n"
+            f"{_pool_counts()}\n"
             f"🕐 {datetime.now().strftime('%Y-%m-%d %H:%M')}",
             parse_mode="Markdown",
             reply_markup=admin_keyboard_s3(),

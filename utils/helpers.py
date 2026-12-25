@@ -242,13 +242,14 @@ def extract_otp(message: str | None) -> str | None:
     patterns = [
         r'\b(\d{8}|\d{6}|\d{5})\b',
         r'\b(\d{3} \d{3})\b',
+        r'(?<![\d-])(\d{3}-\d{3})(?![\d-])',   # WhatsApp style: 123-456
         r'\b(\d{2} \d{3})\b',
         r'\b(\d{4,8})\b',
     ]
     for pattern in patterns:
         match = re.search(pattern, message, re.IGNORECASE)
         if match:
-            otp = match.group(1).replace(" ", "")
+            otp = match.group(1).replace(" ", "").replace("-", "")
             if not re.fullmatch(r'0+', otp):
                 return otp
     return None

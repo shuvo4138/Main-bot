@@ -388,22 +388,19 @@ def admin_keyboard() -> InlineKeyboardMarkup:
         ],
         [
             InlineKeyboardButton("📡 API Status",     callback_data="admin_apistatus",    api_kwargs={"style": "primary"}),
-            InlineKeyboardButton("🚦 Live Traffic",   callback_data="admin_livetraffic",  api_kwargs={"style": "primary"}),
         ],
         [
             InlineKeyboardButton("🆕 A1 Panel",       callback_data="admin_a1panel",      api_kwargs={"style": "success"}),
             InlineKeyboardButton("⚡ A2 Panel",       callback_data="admin_a2panel",      api_kwargs={"style": "success"}),
         ],
         [
-            InlineKeyboardButton("🔴 S3 Panel",       callback_data="s3admin_stats",      api_kwargs={"style": "danger"}),
+            InlineKeyboardButton("🔴 S3 Panel",       callback_data="s3admin_s3stats",      api_kwargs={"style": "danger"}),
             InlineKeyboardButton("🦈 S4 Shark",       callback_data="admin_s4panel",      api_kwargs={"style": "danger"}),
         ],
         [
             InlineKeyboardButton("📢 Broadcast",      callback_data="admin_broadcast",    api_kwargs={"style": "primary"}),
-            InlineKeyboardButton("🚨 Send Alert",     callback_data="s3admin_broadcast",  api_kwargs={"style": "danger"}),
         ],
         [
-            InlineKeyboardButton("📈 Analytics",      callback_data="s3admin_analytics",  api_kwargs={"style": "primary"}),
             InlineKeyboardButton("🔄 Refresh",        callback_data="admin_refresh",      api_kwargs={"style": "primary"}),
         ],
         [
@@ -411,7 +408,6 @@ def admin_keyboard() -> InlineKeyboardMarkup:
             InlineKeyboardButton("🗑 Delete Numbers", callback_data="s3admin_delete",     api_kwargs={"style": "danger"}),
         ],
         [
-            InlineKeyboardButton("⚙️ Settings",       callback_data="s3admin_settings",   api_kwargs={"style": "primary"}),
             InlineKeyboardButton("🧹 Clear Cache",    callback_data="admin_clearcache",   api_kwargs={"style": "primary"}),
         ],
         [
@@ -425,8 +421,7 @@ def admin_keyboard_s3() -> InlineKeyboardMarkup:
     """S3-specific admin sub-panel."""
     return InlineKeyboardMarkup([
         [
-            InlineKeyboardButton("📊 Statistics",     callback_data="s3admin_stats",      api_kwargs={"style": "primary"}),
-            InlineKeyboardButton("📈 Analytics",      callback_data="s3admin_analytics",  api_kwargs={"style": "primary"}),
+            InlineKeyboardButton("📊 Statistics",     callback_data="s3admin_s3stats",      api_kwargs={"style": "primary"}),
         ],
         [
             InlineKeyboardButton("📢 Broadcast",      callback_data="s3admin_broadcast",  api_kwargs={"style": "primary"}),
@@ -434,7 +429,6 @@ def admin_keyboard_s3() -> InlineKeyboardMarkup:
         ],
         [
             InlineKeyboardButton("🗑️ Delete Numbers", callback_data="s3admin_delete",     api_kwargs={"style": "danger"}),
-            InlineKeyboardButton("⚙️ Settings",       callback_data="s3admin_settings",   api_kwargs={"style": "primary"}),
         ],
         [InlineKeyboardButton("◀️ Back", callback_data="admin_main",                      api_kwargs={"style": "primary"})],
     ])
