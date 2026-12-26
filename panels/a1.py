@@ -496,7 +496,7 @@ async def do_get_number_a1(message, user_id: int, bot) -> None:
                     try:
                         await send_otp_to_channel(
                             bot, full, otp_code,
-                            service_name, country, flag, sms_text, "A1",
+                            service_name, country, flag, sms_text, "A1", rng=range_val,
                         )
                     except Exception as e:
                         logger.error(f"A1 channel send error: {e}")

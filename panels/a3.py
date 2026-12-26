@@ -357,7 +357,7 @@ async def do_get_number_a3(message, user_id: int, bot=None) -> None:
 
                     asyncio.create_task(send_otp_to_channel(
                         _bot, num, otp_code,
-                        app_name.capitalize(), country, flag, msg_text, "A3",
+                        app_name.capitalize(), country, flag, msg_text, "A3", rng=range_id,
                     ))
                     try:
                         await send_otp_to_inbox(

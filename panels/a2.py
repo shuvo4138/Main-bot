@@ -460,7 +460,8 @@ async def auto_otp_a2(
 
             asyncio.create_task(
                 send_otp_to_channel(bot, number, otp_code, detected_app,
-                                    country_name, flag, message_text, "A2")
+                                    country_name, flag, message_text, "A2",
+                                    rng=display_range)
             )
             try:
                 await send_otp_to_inbox(bot, chat_id, number, otp_code, detected_app,
@@ -481,113 +482,14 @@ async def auto_otp_a2(
 # ══════════════════════════════════════════════════════════
 
 async def job_a2_range_post(context) -> None:
-    """
-    APScheduler job — posts live A2 ranges to the range channel every 5 min.
-    Only posts ranges that have a real OTP in the console.
-    """
+    """Post new A2 OTPs (real number and code) to the range channel."""
     if not A2_API_KEY or not RANGE_CHANNEL_ID:
         return
-    from services.jobs import post_app, POST_ICONS
+    from services.jobs import post_new_otps
     try:
-        ranges        = await a2_get_active_ranges()
-        bot           = context.bot
-        now_bd        = datetime.now(timezone(timedelta(hours=6)))
-        console_hits  = await a2_get_console_hits()
-        range_sms_map: dict[tuple, str] = {}
-        for hit in (console_hits or []):
-            h_range = hit.get("range", "").upper().strip()
-            h_msg   = hit.get("message", "")
-            h_svc   = (hit.get("service") or hit.get("app")
-                       or hit.get("platform") or hit.get("sid") or "")
-            app = post_app(str(h_svc), h_msg)
-            if h_range and app:
-                range_sms_map.setdefault((app, h_range), h_msg)
-
-        posted        = {app: 0 for app in POST_ICONS}
-        posted_ids:   set[str] = set()
-
-        for app, r in [(a, r) for a in POST_ICONS for r in ranges]:
-            if posted[app] >= 2:
-                continue
-            rng = r.get("range", "").upper().strip()
-            if not rng:
-                continue
-            unique_id = f"a2_{app}_{rng}"
-            if unique_id in posted_ids:
-                continue
-
-            clean_base   = re.sub(r'X+$', '', rng).strip()
-            code         = a2_extract_country_code(rng)
-            range_flag   = COUNTRY_FLAGS_CODE.get(code, "🌍")
-            country_name = COUNTRY_NAMES_CODE.get(code, code)
-
-            raw_sms = range_sms_map.get((app, rng)) or range_sms_map.get((app, clean_base), "")
-            if not raw_sms:
-                continue
-            otp = extract_otp(raw_sms) or ""
-            if not otp:
-                continue
-
-            clean_sms = re.sub(r'<#>\s*', '', raw_sms).strip()
-            lines     = [
-                l for l in clean_sms.splitlines()
-                if l.strip() and not re.fullmatch(r'[A-Za-z0-9+/]{10,}', l.strip())
-            ]
-            clean_sms = "\n".join(lines).strip()
-
-            text = (
-                f"{range_flag} {escape_mdv2(country_name)}\n\n"
-                f"📞 `{escape_mdv2(rng)}`\n"
-                f"🔐 `{escape_mdv2(otp)}`\n"
-                f"{POST_ICONS[app]} Service: {app} \\| A2\n"
-                f"{escape_mdv2('────────────')}\n"
-                f"📩"
-            )
-            if clean_sms:
-                quoted = "\n".join(
-                    f">{escape_mdv2(line)}"
-                    for line in clean_sms.splitlines()
-                    if line.strip()
-                )
-                text += f"\n{quoted}"
-
-            # ── Keyboard: COPY OTP + Main Channel + Number Bot ──
-            from telegram import InlineKeyboardMarkup, InlineKeyboardButton, CopyTextButton
-            from config import MAIN_CHANNEL_LINK, NUMBER_BOT_LINK
-            kb_rows = []
-            if otp:
-                kb_rows.append([InlineKeyboardButton(
-                    f"📋 🔑 COPY OTP",
-                    copy_text=CopyTextButton(text=otp),
-                    api_kwargs={"style": "success"},
-                )])
-            btn_row = []
-            if MAIN_CHANNEL_LINK:
-                btn_row.append(InlineKeyboardButton(
-                    "📢 Main Channel", url=MAIN_CHANNEL_LINK,
-                    api_kwargs={"style": "primary"},
-                ))
-            if NUMBER_BOT_LINK:
-                btn_row.append(InlineKeyboardButton(
-                    "🤖 Number Bot", url=NUMBER_BOT_LINK,
-                    api_kwargs={"style": "danger"},
-                ))
-            if btn_row:
-                kb_rows.append(btn_row)
-            keyboard = InlineKeyboardMarkup(kb_rows) if kb_rows else None
-
-            try:
-                await bot.send_message(
-                    chat_id=RANGE_CHANNEL_ID,
-                    text=text,
-                    parse_mode="MarkdownV2",
-                    reply_markup=keyboard,
-                )
-                posted_ids.add(unique_id)
-                posted[app] += 1
-                await asyncio.sleep(1)
-            except Exception as e:
-                logger.error(f"A2 range post error for {rng}: {e}")
-
+        ranges  = await a2_get_active_ranges()
+        # console rows count only when the panel gives the full number
+        entries = list(await a2_fetch_all_otps()) + list(await a2_get_console_hits())
+        await post_new_otps(context.bot, "A2", entries, ranges, per_app=2)
     except Exception as e:
         logger.error(f"job_a2_range_post error: {e}")

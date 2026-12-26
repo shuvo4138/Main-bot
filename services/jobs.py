@@ -69,112 +69,86 @@ async def job_poll_s3_and_shark(context) -> None:
 #              A1 RANGE POST (every 5 min)
 # ══════════════════════════════════════════════════════════
 
-async def job_a1_range_post(context) -> None:
-    from config import ZENEX_API_KEY, RANGE_CHANNEL_ID, MAIN_CHANNEL_LINK, NUMBER_BOT_LINK
-    if not ZENEX_API_KEY or not RANGE_CHANNEL_ID:
+_posted_otps: set[tuple] = set()
+_primed_panels: set[str] = set()
+
+
+def _match_range(number: str, ranges: list) -> dict | None:
+    """The active panel range this number belongs to (longest prefix)."""
+    best, best_len = None, 0
+    for r in ranges or []:
+        raw    = str(r.get("range") or r.get("range_id") or r.get("rid") or "")
+        prefix = re.sub(r"[+\s]", "", raw).upper().rstrip("X*")
+        if len(prefix) >= 4 and number.startswith(prefix) and len(prefix) > best_len:
+            best, best_len = {**r, "_range": prefix}, len(prefix)
+    return best
+
+
+async def post_new_otps(bot, panel: str, entries: list, ranges: list, per_app: int) -> None:
+    """
+    Range post: same layout as the OTP post. Only OTPs that really arrived,
+    with their real number. Nothing is made up; incomplete rows are skipped.
+    """
+    from config import RANGE_CHANNEL_ID
+    from services.otp import build_channel_post
+    from utils.helpers import (
+        extract_otp, extract_country_code_from_number,
+        COUNTRY_FLAGS_CODE, COUNTRY_NAMES_CODE,
+    )
+
+    found = []
+    for e in entries:
+        raw_number = str(e.get("full_number") or e.get("number") or "").strip()
+        number     = re.sub(r"[+\s-]", "", raw_number)
+        if not number.isdigit() or len(number) < 8:   # masked or missing
+            continue
+        sms = e.get("message") or e.get("full_message") or e.get("sms") or ""
+        otp = str(e.get("otp_code") or "") or extract_otp(sms)
+        if otp:
+            found.append((number, otp, sms, e))
+
+    # first run after a restart: remember old OTPs instead of posting them again
+    if panel not in _primed_panels:
+        if found:
+            _primed_panels.add(panel)
+            _posted_otps.update((panel, n, o) for n, o, _, _ in found)
         return
 
-    from telegram import InlineKeyboardMarkup, InlineKeyboardButton
-    from panels.a1 import zenex_get_active_ranges, zenex_poll_otp
-    from utils.helpers import extract_otp, escape_mdv2, COUNTRY_FLAGS_CODE, COUNTRY_NAMES_CODE
+    posted = {app: 0 for app in POST_ICONS}
+    for number, otp, sms, e in found:
+        key = (panel, number, otp)
+        match = _match_range(number, ranges)
+        if key in _posted_otps or not match:
+            continue
+        app = post_app(str(e.get("service") or match.get("service") or ""), sms)
+        if not app or posted[app] >= per_app:
+            continue
+        code = extract_country_code_from_number(number)
+        text, keyboard = build_channel_post(
+            f"{number[:4]}******{number[-3:]}", otp, app,
+            COUNTRY_NAMES_CODE.get(code, code), COUNTRY_FLAGS_CODE.get(code, "🌍"),
+            sms, panel, match["_range"],
+        )
+        try:
+            await bot.send_message(chat_id=RANGE_CHANNEL_ID, text=text,
+                                   parse_mode="MarkdownV2", reply_markup=keyboard)
+            _posted_otps.add(key)
+            posted[app] += 1
+            await asyncio.sleep(1)
+        except Exception as err:
+            logger.error(f"{panel} range post error: {err}")
+
+
+async def job_a1_range_post(context) -> None:
+    from config import ZENEX_API_KEY, RANGE_CHANNEL_ID
+    if not ZENEX_API_KEY or not RANGE_CHANNEL_ID:
+        return
+    from panels.a1 import zenex_get_active_ranges, _fetch_success_otps
 
     try:
-        ranges   = await zenex_get_active_ranges()
-        bot      = context.bot
-        now_bd   = datetime.now(timezone(timedelta(hours=6)))
-        posted   = {app: 0 for app in POST_ICONS}
-        seen_ids: set[str] = set()
-
-        for r in ranges:
-            if min(posted.values()) >= 1:
-                break
-            rng = r.get("range", "").upper().strip()
-            if not rng:
-                continue
-
-            slot      = now_bd.strftime('%Y-%m-%d %H:') + str(now_bd.minute // 5 * 5).zfill(2)
-            unique_id = f"a1_{rng}_{slot}"
-            if unique_id in seen_ids:
-                continue
-
-            clean = re.sub(r'X+$', '', rng).strip()
-            code  = clean[:3] if clean[:3] in COUNTRY_NAMES_CODE else clean[:2]
-            flag  = COUNTRY_FLAGS_CODE.get(code, "🌍")
-            name  = COUNTRY_NAMES_CODE.get(code, code)
-
-
-            # Get raw SMS from ZENEX
-            raw_sms = ""
-            otp     = ""
-            try:
-                entry = await zenex_poll_otp(rng)
-                if entry:
-                    raw_sms = entry.get("message", "") or entry.get("sms", "") or ""
-                    otp     = extract_otp(raw_sms) or str(r.get("hits", "")) or ""
-            except Exception:
-                otp = str(r.get("hits", ""))
-
-            if not otp or otp == "0":
-                continue
-            app = post_app(r.get("service", ""), raw_sms)
-            if not app or posted[app] >= 1 or f"{rng}_{otp}" in seen_ids:
-                continue
-
-            clean_sms = raw_sms.replace("<#>", "").strip() if raw_sms else ""
-
-            text = (
-                f"{flag} {escape_mdv2(name)}\n\n"
-                f"📞 `{escape_mdv2(rng)}`\n"
-                f"🔐 `{escape_mdv2(otp)}`\n"
-                f"{POST_ICONS[app]} Service: {app} \\| A1\n"
-                f"{escape_mdv2('────────────')}\n"
-                f"📩"
-            )
-            if clean_sms:
-                quoted = "\n".join(
-                    f">{escape_mdv2(line)}"
-                    for line in clean_sms.splitlines()
-                    if line.strip()
-                )
-                text += f"\n{quoted}"
-
-            # ── Keyboard: COPY OTP + Main Channel + Number Bot ──
-            from telegram import CopyTextButton
-            kb_rows = []
-            if otp:
-                kb_rows.append([InlineKeyboardButton(
-                    "📋 🔑 COPY OTP",
-                    copy_text=CopyTextButton(text=otp),
-                    api_kwargs={"style": "success"},
-                )])
-            btn_row = []
-            if MAIN_CHANNEL_LINK:
-                btn_row.append(InlineKeyboardButton(
-                    "📢 Main Channel", url=MAIN_CHANNEL_LINK,
-                    api_kwargs={"style": "primary"},
-                ))
-            if NUMBER_BOT_LINK:
-                btn_row.append(InlineKeyboardButton(
-                    "🤖 Number Bot", url=NUMBER_BOT_LINK,
-                    api_kwargs={"style": "danger"},
-                ))
-            if btn_row:
-                kb_rows.append(btn_row)
-            keyboard = InlineKeyboardMarkup(kb_rows) if kb_rows else None
-
-            try:
-                await bot.send_message(
-                    chat_id=RANGE_CHANNEL_ID,
-                    text=text,
-                    parse_mode="MarkdownV2",
-                    reply_markup=keyboard,
-                )
-                seen_ids.add(f"{rng}_{otp}")
-                posted[app] += 1
-                await asyncio.sleep(1)
-            except Exception as e:
-                logger.error(f"A1 range post error for {rng}: {e}")
-
+        ranges  = await zenex_get_active_ranges()
+        entries = await _fetch_success_otps()
+        await post_new_otps(context.bot, "A1", entries, ranges, per_app=1)
     except Exception as e:
         logger.error(f"job_a1_range_post error: {e}")
 
@@ -194,102 +168,19 @@ async def job_a2_range_post(context) -> None:
 # ══════════════════════════════════════════════════════════
 
 async def job_a3_range_post(context) -> None:
-    """
-    Fetch live A3 (YesSMS) console data and post to channel every 5 minutes.
-    Only posts ranges that have a real OTP in the console. Max 2 posts per run.
-    """
+    """Post new A3 OTPs (real number and code) to the range channel."""
     try:
-        from config import YESMS_API_KEY, RANGE_CHANNEL_ID, MAIN_CHANNEL_LINK, NUMBER_BOT_LINK
+        from config import YESMS_API_KEY, RANGE_CHANNEL_ID
     except ImportError:
         return
     if not YESMS_API_KEY or not RANGE_CHANNEL_ID:
         return
-
-    from telegram import InlineKeyboardMarkup, InlineKeyboardButton, CopyTextButton
-    from panels.a3 import a3_get_active_ranges
-    from utils.helpers import escape_mdv2
+    from panels.a3 import a3_get_active_ranges, a3_fetch_otps
 
     try:
-        ranges = await a3_get_active_ranges(force=True)
-        bot    = context.bot
-        now_bd = datetime.now(timezone(timedelta(hours=6)))
-
-        posted     = {app: 0 for app in POST_ICONS}
-        seen_ids: set[str] = set()
-
-        for r in ranges:
-            if min(posted.values()) >= 1:
-                break
-
-            rid     = r.get("range_id", "")
-            country = r.get("country", "Unknown")
-            flag    = r.get("flag", "🌍")
-            message = r.get("message", "")
-            otp     = r.get("otp", "")
-            service = r.get("service", "Facebook")
-
-            if not rid or not otp:
-                continue
-            app = post_app(service, message)
-            if not app or posted[app] >= 1:
-                continue
-
-            slot      = now_bd.strftime('%Y-%m-%d %H:') + str(now_bd.minute // 5 * 5).zfill(2)
-            unique_id = f"a3_{app}_{rid}_{slot}"
-            if unique_id in seen_ids:
-                continue
-
-            clean_sms = re.sub(r'<#>\s*', '', message).strip()
-
-            text = (
-                f"{flag} {escape_mdv2(country)}\n\n"
-                f"📞 `{escape_mdv2(rid)}`\n"
-                f"🔐 `{escape_mdv2(otp)}`\n"
-                f"{POST_ICONS[app]} Service: {app} \\| A3\n"
-                f"{escape_mdv2('────────────')}\n"
-                f"📩"
-            )
-            if clean_sms:
-                quoted = "\n".join(
-                    f">{escape_mdv2(line)}"
-                    for line in clean_sms.splitlines()
-                    if line.strip()
-                )
-                text += f"\n{quoted}"
-
-            # ── Keyboard ──
-            kb_rows = [[InlineKeyboardButton(
-                "📋 🔑 COPY OTP",
-                copy_text=CopyTextButton(text=otp),
-                api_kwargs={"style": "success"},
-            )]]
-            btn_row = []
-            if MAIN_CHANNEL_LINK:
-                btn_row.append(InlineKeyboardButton(
-                    "📢 Main Channel", url=MAIN_CHANNEL_LINK,
-                    api_kwargs={"style": "primary"},
-                ))
-            if NUMBER_BOT_LINK:
-                btn_row.append(InlineKeyboardButton(
-                    "🤖 Number Bot", url=NUMBER_BOT_LINK,
-                    api_kwargs={"style": "danger"},
-                ))
-            if btn_row:
-                kb_rows.append(btn_row)
-
-            try:
-                await bot.send_message(
-                    chat_id=RANGE_CHANNEL_ID,
-                    text=text,
-                    parse_mode="MarkdownV2",
-                    reply_markup=InlineKeyboardMarkup(kb_rows),
-                )
-                seen_ids.add(unique_id)
-                posted[app] += 1
-                await asyncio.sleep(1)
-            except Exception as e:
-                logger.error(f"A3 range post error for {rid}: {e}")
-
+        ranges  = await a3_get_active_ranges(force=True)
+        entries = await a3_fetch_otps()
+        await post_new_otps(context.bot, "A3", entries, ranges, per_app=1)
     except Exception as e:
         logger.error(f"job_a3_range_post error: {e}", exc_info=True)
 
