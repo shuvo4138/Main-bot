@@ -50,12 +50,14 @@ def build_channel_post(
 
     msg = (
         f"{flag} {escape_mdv2(country)}\n\n"
-        f"\U0001f4f1 Number : {escape_mdv2(number_text)}\n"
+        # no number from the panel: show the range on that line instead
+        + (f"\U0001f4f1 Number : {escape_mdv2(number_text)}\n" if number_text
+           else f"\U0001f4e1 Range : {escape_mdv2(format_range(rng))}\n") +
         f"\U0001f510 Code : {escape_mdv2(otp)}\n"
         f"\U0001f4cc Panel : {escape_mdv2(panel.upper())} \\| {escape_mdv2(app)}\n"
         f"\U0001f5e3 Language : {escape_mdv2(lang)}"
     )
-    if rng:
+    if rng and number_text:
         msg += f"\n   range {escape_mdv2(format_range(rng))}"
     if clean_sms:
         quoted = "\n".join(

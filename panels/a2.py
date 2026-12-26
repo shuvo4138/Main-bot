@@ -485,11 +485,13 @@ async def job_a2_range_post(context) -> None:
     """Post new A2 OTPs (real number and code) to the range channel."""
     if not A2_API_KEY or not RANGE_CHANNEL_ID:
         return
-    from services.jobs import post_new_otps
+    from services.jobs import post_new_otps, post_console
     try:
         ranges  = await a2_get_active_ranges()
         # console rows count only when the panel gives the full number
-        entries = list(await a2_fetch_all_otps()) + list(await a2_get_console_hits())
+        hits    = list(await a2_get_console_hits())
+        entries = list(await a2_fetch_all_otps()) + hits
         await post_new_otps(context.bot, "A2", entries, ranges, per_app=2)
+        await post_console(context.bot, "A2", hits, per_app=2)
     except Exception as e:
         logger.error(f"job_a2_range_post error: {e}")

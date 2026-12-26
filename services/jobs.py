@@ -139,6 +139,45 @@ async def post_new_otps(bot, panel: str, entries: list, ranges: list, per_app: i
             logger.error(f"{panel} range post error: {err}")
 
 
+async def post_console(bot, panel: str, rows: list, per_app: int) -> None:
+    """Range post from live console rows, which carry a range but no number."""
+    from config import RANGE_CHANNEL_ID
+    from services.otp import build_channel_post
+    from utils.helpers import (
+        extract_otp, extract_country_code_from_number,
+        COUNTRY_FLAGS_CODE, COUNTRY_NAMES_CODE,
+    )
+
+    posted = {app: 0 for app in POST_ICONS}
+    for r in rows or []:
+        raw    = str(r.get("range") or r.get("range_id") or "")
+        prefix = re.sub(r"[+\s]", "", raw).upper().rstrip("X*")
+        if not prefix.isdigit() or len(prefix) < 4:
+            continue
+        sms = r.get("message") or ""
+        otp = str(r.get("otp") or "") or extract_otp(sms)
+        if not otp or any(k[0] == panel and k[2] == otp for k in _posted_otps):
+            continue
+        service = (r.get("service") or r.get("app") or r.get("platform")
+                   or r.get("sid") or "")
+        app = post_app(str(service), sms)
+        if not app or posted[app] >= per_app:
+            continue
+        code = extract_country_code_from_number(prefix)
+        text, keyboard = build_channel_post(
+            "", otp, app, COUNTRY_NAMES_CODE.get(code, code),
+            COUNTRY_FLAGS_CODE.get(code, "🌍"), sms, panel, prefix,
+        )
+        try:
+            await bot.send_message(chat_id=RANGE_CHANNEL_ID, text=text,
+                                   parse_mode="MarkdownV2", reply_markup=keyboard)
+            _posted_otps.add((panel, prefix, otp))
+            posted[app] += 1
+            await asyncio.sleep(1)
+        except Exception as err:
+            logger.error(f"{panel} console post error: {err}")
+
+
 async def job_a1_range_post(context) -> None:
     from config import ZENEX_API_KEY, RANGE_CHANNEL_ID
     if not ZENEX_API_KEY or not RANGE_CHANNEL_ID:
@@ -181,6 +220,7 @@ async def job_a3_range_post(context) -> None:
         ranges  = await a3_get_active_ranges(force=True)
         entries = await a3_fetch_otps()
         await post_new_otps(context.bot, "A3", entries, ranges, per_app=1)
+        await post_console(context.bot, "A3", ranges, per_app=1)
     except Exception as e:
         logger.error(f"job_a3_range_post error: {e}", exc_info=True)
 
